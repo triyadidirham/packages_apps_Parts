@@ -30,10 +30,9 @@ import org.lineageos.lineageparts.SettingsPreferenceFragment;
 import org.lineageos.lineageparts.search.BaseSearchIndexProvider;
 import org.lineageos.lineageparts.search.Searchable;
 
-import java.lang.reflect.Array;
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
-import java.util.stream.Stream;
 
 public class ChargingControlSettings extends SettingsPreferenceFragment implements
         Preference.OnPreferenceChangeListener, Searchable {
@@ -77,18 +76,20 @@ public class ChargingControlSettings extends SettingsPreferenceFragment implemen
         mChargingControlTargetTimePref = prefSet.findPreference(CHARGING_CONTROL_TARGET_TIME_PREF);
         mChargingControlLimitPref = prefSet.findPreference(CHARGING_CONTROL_LIMIT_PREF);
 
-        if (mChargingControlLimitPref != null) {
-            if (mHealthInterface.allowFineGrainedSettings()) {
-                mChargingControlModePref.setEntries(concatStringArrays(
-                        mChargingControlModePref.getEntries(),
-                        res.getStringArray(
-                                R.array.charging_control_mode_entries_fine_grained_control)));
-                mChargingControlModePref.setEntryValues(concatStringArrays(
-                        mChargingControlModePref.getEntryValues(),
-                        res.getStringArray(
-                                R.array.charging_control_mode_values_fine_grained_control)));
-            }
+        // Filter by the actual HAL-backed providers, not by the presence of the
+        // preference alone. Timed modes require DEADLINE; LIMIT also accepts TOGGLE.
+        final List<CharSequence> entries = new ArrayList<>();
+        final List<CharSequence> values = new ArrayList<>();
+        addSupportedModes(entries, values, mChargingControlModePref.getEntries(),
+                mChargingControlModePref.getEntryValues());
+        if (mChargingControlLimitPref != null && mHealthInterface.allowFineGrainedSettings()) {
+            addSupportedModes(entries, values,
+                    res.getStringArray(R.array.charging_control_mode_entries_fine_grained_control),
+                    res.getStringArray(R.array.charging_control_mode_values_fine_grained_control));
         }
+        mChargingControlModePref.setEntries(entries.toArray(new CharSequence[0]));
+        mChargingControlModePref.setEntryValues(values.toArray(new CharSequence[0]));
+        mChargingControlModePref.setVisible(!entries.isEmpty());
 
         setHasOptionsMenu(true);
 
@@ -110,7 +111,9 @@ public class ChargingControlSettings extends SettingsPreferenceFragment implemen
 
         if (mChargingControlModePref != null) {
             final int chargingControlMode = mHealthInterface.getMode();
-            mChargingControlModePref.setValue(Integer.toString(chargingControlMode));
+            if (mHealthInterface.isModeSupported(chargingControlMode)) {
+                mChargingControlModePref.setValue(Integer.toString(chargingControlMode));
+            }
             refreshUi();
         }
 
@@ -200,7 +203,10 @@ public class ChargingControlSettings extends SettingsPreferenceFragment implemen
             mHealthInterface.setEnabled((Boolean) objValue);
         } else if (preference == mChargingControlModePref) {
             final int chargingControlMode = Integer.parseInt((String) objValue);
-            mHealthInterface.setMode(chargingControlMode);
+            if (!mHealthInterface.setMode(chargingControlMode)) {
+                refreshValues();
+                return false;
+            }
             refreshUi(chargingControlMode);
         }
         return true;
@@ -212,9 +218,15 @@ public class ChargingControlSettings extends SettingsPreferenceFragment implemen
         refreshValues();
     }
 
-    private CharSequence[] concatStringArrays(CharSequence[] array1, CharSequence[] array2) {
-        return Stream.concat(Arrays.stream(array1), Arrays.stream(array2)).toArray(size ->
-                (CharSequence[]) Array.newInstance(CharSequence.class, size));
+    private void addSupportedModes(List<CharSequence> entries, List<CharSequence> values,
+            CharSequence[] candidateEntries, CharSequence[] candidateValues) {
+        for (int i = 0; i < candidateValues.length; i++) {
+            int mode = Integer.parseInt(candidateValues[i].toString());
+            if (mHealthInterface.isModeSupported(mode)) {
+                entries.add(candidateEntries[i]);
+                values.add(candidateValues[i]);
+            }
+        }
     }
 
     public static final SummaryProvider SUMMARY_PROVIDER = (context, key) -> {
